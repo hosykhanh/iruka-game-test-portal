@@ -1,0 +1,50 @@
+name: Conformance
+
+on:
+  workflow_dispatch:
+    inputs:
+      game_url:
+        description: "Game URL"
+        required: true
+        type: string
+      run_name:
+        description: "Run name"
+        required: true
+        type: string
+
+run-name: "${{ inputs.run_name }}"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Enable corepack
+        run: corepack enable
+
+      - name: Install deps
+        run: pnpm i --frozen-lockfile
+
+      - name: Install Playwright browsers
+        run: pnpm exec playwright install --with-deps
+
+      - name: Serve hub
+        run: npx http-server ./hub -p 5500 -c-1 &
+      
+      - name: Run tests
+        env:
+          HUB_URL: "http://127.0.0.1:5500/hub.html"
+          GAME_URL: "${{ inputs.game_url }}"
+        run: pnpm exec playwright test
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report

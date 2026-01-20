@@ -243,10 +243,32 @@
         $("ver").textContent = SDK_VERSION;
 
         const eventLog = [];
+        const HUB_LOG_MAX = 2000; // ✅ tránh phình log khi chạy lâu/loop
         function now() { return new Date().toISOString(); }
+
+        // ✅ sanitize để tránh circular/too large trong artifacts
+        function safeCloneSmall(v, maxChars = 4000) {
+          try {
+            const json = JSON.stringify(v);
+            if (json.length <= maxChars) return JSON.parse(json);
+            return { truncated: true, preview: json.slice(0, maxChars) + "…" };
+          } catch {
+            return { unserializable: true, preview: String(v) };
+          }
+        }
+
         function log(dir, msg, extra = {}) {
-            const rec = { t: now(), dir, msg, ...extra };
+            const rec = {
+              t: now(),
+              dir,
+              type: (msg && typeof msg === "object") ? msg.type : undefined,
+              sessionId: (msg && typeof msg === "object") ? msg.sessionId : undefined,
+              msg: safeCloneSmall(msg),
+              extra: safeCloneSmall(extra),
+            };
             eventLog.unshift(rec);
+            if (eventLog.length > HUB_LOG_MAX) eventLog.length = HUB_LOG_MAX;
+
             const txt =
             `[${rec.t}] ${dir}\n` +
             (typeof msg === "string" ? msg : JSON.stringify(msg, null, 2)) +
@@ -276,14 +298,39 @@
             return m && typeof m === "object" && m.sdkVersion && m.source && m.sessionId && m.type;
         }
 
+        // ✅ incoming origin allowlist (khi lock)
+        function isIncomingOriginAllowed(origin) {
+          if (originModeEl.value === "any") return true;
+          const allowed = (allowedOriginEl.value || "").trim();
+          return !!allowed && origin === allowed;
+        }
+
+        // ✅ expose cho Playwright/runner
         window.__hubTest = {
             setGameUrl(url) { urlInput.value = url; loadIframe(url); },
             setOriginAny() { originModeEl.value = "any"; },
+            setOriginLock(origin) { originModeEl.value = "lock"; allowedOriginEl.value = origin; },
+            setAllowedOrigin(origin) { allowedOriginEl.value = origin; },
+            setMeta(patch) { try { Object.assign(HUB_META, patch || {}); } catch {} },
+            setSessionId(sid) { sessionId = String(sid || ""); renderSid(); refreshStorageView(); },
             sendInit,
             sendCmd,
             sendSetState,
             clearLogs() { eventLog.length = 0; logEl.textContent = ""; },
-            getLogs() { return eventLog.slice(); }
+            getLogs() { return eventLog.slice(); },
+            dumpArtifacts() {
+              return {
+                meta: {
+                  sdkVersion: SDK_VERSION,
+                  sessionId,
+                  hubMeta: { ...HUB_META },
+                  originMode: originModeEl.value,
+                  allowedOrigin: allowedOriginEl.value || "",
+                  gameUrl: urlInput.value || "",
+                },
+                logs: eventLog.slice(),
+              };
+            }
         };
 
 
@@ -447,11 +494,9 @@
             const env = makeEnvelope({
             type: "RESIZE",
             payload: {
-                sizeHint: {
                 width: window.innerWidth,
                 height: window.innerHeight,
-                devicePixelRatio: window.devicePixelRatio || 1,
-                },
+                dpr: window.devicePixelRatio || 1,
             },
             });
             if (!env) return;
@@ -485,7 +530,16 @@
         window.addEventListener("message", (ev) => {
             // console.log("RAW FROM GAME:", ev.origin, ev.data); 
             const msg = ev.data;
+
+            // ✅ 0) chỉ nhận từ đúng iframe game
+            if (ev.source !== frame.contentWindow) return;
+
+            // ✅ 1) lọc message rác: must match schema + must be from "game"
             if (!isIrukaMsg(msg)) return;
+            if (msg.source !== "game") return;
+
+            // ✅ 2) origin allowlist khi lock
+            if (!isIncomingOriginAllowed(ev.origin)) return;
 
             if (strictEnvEl.checked) {
             if (!isValidEnvelope(msg)) return;

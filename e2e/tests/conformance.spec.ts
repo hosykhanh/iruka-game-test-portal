@@ -17,9 +17,12 @@ test("runtime spy + driver must work", async ({ page }) => {
     (window as any).__hubTest.sendInit();
   }, GAME_URL);
 
-  const frame = page.frameLocator("#gameFrame");
+  // ✅ lấy Frame thật từ iframe
+  const iframeEl = await page.waitForSelector("#gameFrame", { timeout: 15_000 });
+  const frame = await iframeEl.contentFrame();
+  if (!frame) throw new Error("Cannot get contentFrame() from #gameFrame");
 
-  // Spy + driver phải tồn tại (bật bằng ?e2e=1 trong game)
+  // ✅ Spy + driver phải tồn tại (bật bằng ?e2e=1 trong game)
   await frame.waitForFunction(() => (window as any).__irukaSpy, null, { timeout: 15_000 });
   await frame.waitForFunction(() => (window as any).__irukaTest, null, { timeout: 15_000 });
 
@@ -41,7 +44,7 @@ test("runtime spy + driver must work", async ({ page }) => {
   expect(summary["stats:addHint"]).toBe(1);
   expect(summary["sdk:sendEvent"]).toBeGreaterThan(0);
 
-  // Hub phải nhận COMPLETE
+  // Hub phải nhận COMPLETE (cái này vẫn ở page, không ở iframe)
   await page.waitForFunction(() => {
     const logs = (window as any).__hubTest.getLogs();
     return logs.some((x: any) => x.dir === "GAME → HUB" && x.msg?.type === "COMPLETE");
